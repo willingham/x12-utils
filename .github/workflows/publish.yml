@@ -1,0 +1,39 @@
+name: Publish a GitHub release to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag (for example v0.4.0)
+        required: true
+        type: string
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/x12-utils/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the release distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${TAG#v}"
+          wheel="x12_utils-$version-py3-none-any.whl"
+          sdist="x12_utils-$version.tar.gz"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern "$wheel" --pattern "$sdist"
+          test -s "dist/$wheel"
+          test -s "dist/$sdist"
+          sha256sum "dist/$wheel" "dist/$sdist"
+
+      - name: Publish through PyPI trusted publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
