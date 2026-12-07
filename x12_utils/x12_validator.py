@@ -1,66 +1,74 @@
 import logging
-from pyx12 import params as x12n_params, x12n_document  # type: ignore
+from contextlib import contextmanager
 from io import StringIO
-from contextlib import redirect_stderr, redirect_stdout
-from typing import Any, Dict, IO, Union
+from threading import Lock, get_ident
+from typing import IO, Iterator
+
+from pyx12 import params as x12n_params  # type: ignore[import-untyped]
+from pyx12.x12n_document import x12n_document  # type: ignore[import-untyped]
+
+_logger = logging.getLogger("pyx12")
+_capture_lock = Lock()
+_active_captures = 0
+_saved_level: int | None = None
+
+
+@contextmanager
+def _validation_errors() -> Iterator[StringIO]:
+    # pyx12 reports errors to a shared logger. Give each call its own buffer.
+    global _active_captures, _saved_level
+    thread = get_ident()
+    with StringIO() as messages:
+        handler = logging.StreamHandler(messages)
+        handler.setLevel(logging.ERROR)
+        handler.addFilter(lambda record: record.thread == thread)
+        with _capture_lock:
+            if _active_captures == 0 and _logger.getEffectiveLevel() > logging.ERROR:
+                _saved_level = _logger.level
+                _logger.setLevel(logging.ERROR)
+            _logger.addHandler(handler)
+            _active_captures += 1
+        try:
+            yield messages
+        finally:
+            with _capture_lock:
+                _logger.removeHandler(handler)
+                _active_captures -= 1
+                if _active_captures == 0 and _saved_level is not None:
+                    _logger.setLevel(_saved_level)
+                    _saved_level = None
+            handler.close()
 
 
 def x12_validate(
-    src: Union[str, IO[str]],
-    params: Union[Any, None] = None,
+    src: str | IO[str],
+    params: x12n_params.ParamsBase | None = None,
     generate_html: bool = False,
     generate_997: bool = False,
     generate_xml: bool = False,
-) -> Dict[str, Union[str, bool, list]]:
-    """
-    Validate x12 EDI string or contents of file descriptor.
-    """
-    src_fd: IO[str]
-    if isinstance(src, str):
-        src_fd = StringIO(src)
-    else:
-        src_fd = src
-
-    pyx12_params = params
-    if not isinstance(pyx12_params, type(x12n_params)):
-        pyx12_params = x12n_params.params(None)
-
-    nn7: StringIO = StringIO()
-    html: StringIO = StringIO()
-    xml: StringIO = StringIO()
-
-    # Capture error logging output of pyx12
-    # The pyx12 module uses a logger named pyx12,
-    # which we get here. If pyx12 changes this in
-    # a future version, it will break this code.
-    # The line of code defining the logger is at
-    # https://github.com/azoner/pyx12/blob/2e3529e31a167a53ebcd9da348cece9f284b6710/pyx12/scripts/x12valid.py#L78
-    logger_output: StringIO = StringIO()
-    pyx12_logger = logging.getLogger("pyx12")
-    handler = logging.StreamHandler(logger_output)
-    pyx12_logger.addHandler(handler)
-    pyx12_logger.setLevel(logging.ERROR)
-
-    # Capture errors from pyx12
-    ok = x12n_document.x12n_document(
-        param=pyx12_params,
-        src_file=src_fd,
-        fd_997=nn7 if generate_997 else None,
-        fd_html=html if generate_html else None,
-        fd_xmldoc=xml if generate_xml else None,
-        map_path=None,
+) -> dict[str, str | bool | list[str]]:
+    """Validate X12 text or a text stream and return diagnostics and requested outputs."""
+    source = StringIO(src) if isinstance(src, str) else src
+    parameters = (
+        params if isinstance(params, x12n_params.ParamsBase) else x12n_params.params()
     )
-
-    # Get string values
-    html_val = html.getvalue()
-    nn7_val = nn7.getvalue()
-    error_val = logger_output.getvalue().splitlines()
-    xml_val = xml.getvalue()
-
-    return {
-        "html": html_val,
-        "997": nn7_val,
-        "xml": xml_val,
-        "errors": error_val,
-        "ok": ok,
-    }
+    with (
+        StringIO() as ack,
+        StringIO() as html,
+        StringIO() as xml,
+        _validation_errors() as errors,
+    ):
+        ok = x12n_document(
+            param=parameters,
+            src_file=source,
+            fd_997=ack if generate_997 else None,
+            fd_html=html if generate_html else None,
+            fd_xmldoc=xml if generate_xml else None,
+        )
+        return {
+            "html": html.getvalue(),
+            "997": ack.getvalue(),
+            "xml": xml.getvalue(),
+            "errors": errors.getvalue().splitlines(),
+            "ok": ok,
+        }

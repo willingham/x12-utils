@@ -9,8 +9,9 @@ I've been writing Python packages to generate EDI for various organizations sinc
 Since there is another crucial step, validating the resulting EDI, I have also included the `x12_validator` module which is a lightweight wrapper around the great work done on [pyx12](https://github.com/azoner/pyx12) by @azoner.
 
 ## Installation
+Version 0.4.0 requires Python 3.11 or later and uses pyx12 3.x. Install the release wheel from GitHub.
 ``` sh
-pip install x12-utils
+pip install https://github.com/willingham/x12-utils/releases/download/v0.4.0/x12_utils-0.4.0-py3-none-any.whl
 ```
 
 ## Included Utilities
@@ -60,7 +61,7 @@ result = x12_validate(
 # Assuming valid EDI, `result` will look like
 # {
 #   "997": "",
-#   "errors": "",
+#   "errors": [],
 #   "html": "",
 #   "ok": True,
 #   "xml": ""
